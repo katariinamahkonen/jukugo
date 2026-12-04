@@ -123,6 +123,8 @@ body {
 .morebtn { border: 0; background: transparent; color: var(--accent); font: inherit;
   font-size: 13px; font-weight: 700; padding: 0; cursor: pointer; white-space: nowrap; }
 .empty { text-align: center; color: var(--muted); }
+.prompt-title { font-size: 18px; font-weight: 700; color: var(--ink); margin-bottom: 6px; }
+.prompt-sub { font-size: 14px; color: var(--muted); margin-bottom: 4px; }
 
 /* actions — grade buttons sit in a single horizontal row (compact height); the
    lone Show-answer button fills the row. min-height keeps the card from jumping. */

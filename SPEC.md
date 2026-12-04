@@ -87,15 +87,27 @@ are rate-limited per local day; the overflow rolls to following days:
   (`READ_MASTERED_DAYS` = 7), see `masteredDays(ball)`. A word is due `period` days
   after its last review (or at its explicit `dueAt` override). The daily cap spreads
   the words due within that period over its quiz days:
-  `ceil(count / ((period/7) * quizDaysPerWeek))` — so writing =
-  `ceil(count / (4 * quizDaysPerWeek))`, reading = `ceil(count / quizDaysPerWeek)`.
+  `ceil(count / ((period/7) * div))` — so writing = `ceil(count / (4 * div))`,
+  reading = `ceil(count / div)`, where `div` is the session divider (below).
   The due count (`masteredDueNow`) and the picker (`pickMastered`) share the same
   `masteredDueAt` calculation, so a word shown as due is always eligible to be quizzed.
-- **Weekly (writing only):** daily cap = `ceil(bucketSize / quizDaysPerWeek)`.
-- `quizDaysPerWeek` (Settings, default **4**, range 1–7) is how many days a week
-  you plan to quiz; the caps spread each bucket over that many quiz days (the
-  monthly/writing-mastered bucket over ~4 weeks of them, the weekly/reading-mastered
-  buckets over one week). Raising it lowers the per-day caps.
+- **Weekly (writing only):** daily cap = `ceil(bucketSize / div)`.
+
+### Session-automated divider (replaces the old "quizz days per week" setting)
+The smoothing divider `div` is no longer a user setting; it is driven per mode,
+per local day (stored in `dailyQuiz.dr`/`dw`, with batch counters `br`/`bw`):
+- **Start of day → `div = 7`** (`SESSION_DIVIDER_START`): the lightest daily load.
+  New words interleave as usual, throttled by `div` through `acquiredCount`.
+- When the round empties but **`div = 1` would still surface due reviews**
+  (`reviewsAtContinue`), a pop-up offers **"I am done for now"** (pauses the mode
+  until re-entered) or **"Continue quizzing"**.
+- **Continue → `div = 1`** (`SESSION_DIVIDER_CONTINUE`) plus a fresh batch of
+  `CONTINUE_BATCH` = **20** cards. Each graded card decrements the batch; when it
+  hits 0 the pop-up returns. `div = 1` is literal, so write-mastered keeps its ÷4
+  factor (one session can surface at most `ceil(count/4)` of it).
+- When `div = 1` has nothing left to surface, `div` drops back to **7** so new-word
+  intake resumes at the light rate.
+- The divider and batch reset at the first interaction of each new local day.
 - `dailyQuiz` (persisted, reset at the first interaction of a new local day)
   tracks how many words from each smoothed bucket were quizzed today; the round
   machinery stops offering that bucket once the cap is reached. The HUD due number
@@ -174,7 +186,7 @@ Everything is stored in `localStorage` under `jukugo.v1` (schema v3; the pre-ren
   "dailyQuiz": { "date": "2026-08-03", "rm": 2, "wm": 4, "ww": 6 },
   "unlockedLevel": 3,
   "progress": { "dailyStages": { "2026-08-03": { "rl":8,"rd":20,"rm":40,"wd":12,"wm":5 } } },
-  "settings": { "showFinnish": true, "poolTargetRead": 8, "poolTargetWrite": 8, "quizDaysPerWeek": 4 }
+  "settings": { "showFinnish": true, "poolTargetRead": 8, "poolTargetWrite": 8 }
 }
 ```
 
@@ -182,8 +194,9 @@ Everything is stored in `localStorage` under `jukugo.v1` (schema v3; the pre-ren
   into a pool it is (re)set to the presentation time; `0`/absent means
   "not yet quizzed"; the reading seed (一) uses `-1` to sort first.
 - Old saves migrate: a single `poolTarget` → `poolTargetRead`/`poolTargetWrite`;
-  missing `quizDaysPerWeek` → default 4; the obsolete `acquireGapHours` setting is
-  dropped (spacing gap is fixed at 30 min).
+  the obsolete `acquireGapHours` and `quizDaysPerWeek` settings are dropped (spacing
+  gap is fixed at 30 min; the smoothing divider is now session-automated). Saved
+  `dailyQuiz` blobs without `dr`/`dw`/`br`/`bw` are backfilled on load.
 - On boot the app requests `navigator.storage.persist()` to reduce eviction.
 
 ## 11. Backup & restore

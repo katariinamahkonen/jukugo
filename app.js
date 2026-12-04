@@ -8,7 +8,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "2026-11-26.3";   // bump on each change; shown in UI + console
+  var VERSION = "2026-12-04.1";   // bump on each change; shown in UI + console
   var D = window.__JUKUGO_DATA__;
   if (!D) { document.body.innerHTML = "<p style='padding:2rem'>data.js failed to load.</p>"; return; }
 
@@ -30,15 +30,19 @@
     if (!n) n = POOL_TARGET_DEFAULT;
     return Math.max(POOL_MIN, Math.min(POOL_MAX, n));
   }
-  // How many days per week you actually quiz (settings.quizDaysPerWeek). The daily
-  // smoothing caps spread each bucket over this many quiz days: the weekly bucket
-  // over N days, the monthly (mastered) bucket over 4*N days (~4 weeks of them).
-  var QUIZ_DAYS_DEFAULT = 4, QUIZ_DAYS_MIN = 1, QUIZ_DAYS_MAX = 7;
-  function quizDaysPerWeek() {
-    var n = settings.quizDaysPerWeek | 0;
-    if (!n) n = QUIZ_DAYS_DEFAULT;
-    return Math.max(QUIZ_DAYS_MIN, Math.min(QUIZ_DAYS_MAX, n));
-  }
+  // Session-automated smoothing divider (replaces the old "quizz days per week"
+  // setting). The daily smoothing caps spread each bucket over this divider: the
+  // weekly bucket over `div` days, the monthly (mastered) bucket over (period/7)*div
+  // days. The divider is NOT a setting; it is driven per mode within the day:
+  //   - starts at SESSION_DIVIDER_START (7): the lightest daily load;
+  //   - "Continue quizzing" temporarily drops it to SESSION_DIVIDER_CONTINUE (1) and
+  //     serves up to CONTINUE_BATCH more due words before asking again;
+  //   - once divider-1 has nothing left to surface, it returns to 7 so new-word
+  //     intake resumes at the light rate.
+  var SESSION_DIVIDER_START = 7;
+  var SESSION_DIVIDER_CONTINUE = 1;
+  var CONTINUE_BATCH = 20;
+  function divOf(ball) { return dailyQuiz[ball.reading ? "dr" : "dw"] || SESSION_DIVIDER_START; }
   // Minimum spacing before a learning word is shown again: a word not seen for
   // this long is "due" and reviewed before any new word. Fixed at 30 minutes.
   // When nothing is due and the pool is full, no learning word is shown.
@@ -146,7 +150,10 @@
   // quizzed today (local date), so the per-day caps for the monthly (mastered)
   // and weekly buckets spread their load evenly instead of spiking. Reset at the
   // first interaction of a new local day (rolloverDaily). Persisted in save().
-  var dailyQuiz = { date: "", rm: 0, wm: 0, ww: 0 };
+  //   rm/wm/ww = mastered(read)/mastered(write)/weekly counts quizzed today
+  //   dr/dw    = active session divider for reading / writing (7 or 1)
+  //   br/bw    = cards left in the current "Continue" batch for reading / writing
+  var dailyQuiz = { date: "", rm: 0, wm: 0, ww: 0, dr: 7, dw: 7, br: 0, bw: 0 };
 
   // A Ball holds the derived, per-phase view (sets + kanji connectivity + size).
   function Ball(phase) {
@@ -407,7 +414,10 @@
   // Reset the per-day counters when the local date rolls over.
   function rolloverDaily() {
     var today = ymdOf(Date.now());
-    if (dailyQuiz.date !== today) dailyQuiz = { date: today, rm: 0, wm: 0, ww: 0 };
+    if (dailyQuiz.date !== today) {
+      dailyQuiz = { date: today, rm: 0, wm: 0, ww: 0,
+                    dr: SESSION_DIVIDER_START, dw: SESSION_DIVIDER_START, br: 0, bw: 0 };
+    }
   }
   // A mastered word's next-due timestamp (explicit dueAt override, else the
   // default ~4-week refresher from its last review).
@@ -415,24 +425,26 @@
     return dueAt.has(i) ? dayStart(dueAt.get(i)) : dueDay(ball.last.get(i) || 0, masteredDays(ball));
   }
   // Mastered cap: words due within the next refresher period (today .. today+period),
-  // spread over the quiz days of that period. Writing: 28 days over 4 weeks of quiz
-  // days => ceil(count / (4 * quizDaysPerWeek)). Reading: 7 days over one week of
-  // quiz days => ceil(count / quizDaysPerWeek). Divisor = (period/7) * quizDaysPerWeek.
-  function masteredDailyLimit(ball) {
+  // spread over the quiz days of that period, using the session divider (7 or 1).
+  // Writing: 28-day period => ceil(count / (4 * div)). Reading: 7-day period =>
+  // ceil(count / div). Divisor = (period/7) * div. `div` defaults to divOf(ball).
+  function masteredDailyLimit(ball, div) {
+    div = div || divOf(ball);
     var top = ball.S.MASTERED, period = masteredDays(ball);
     var horizon = dueDay(Date.now(), period), count = 0;
     ball.mastered.forEach(function (i) {
       if (WORDS[i]._excluded || states.get(i) !== top) return;
       if (masteredDueAt(ball, i) < horizon) count++;
     });
-    return Math.ceil(count / ((period / 7) * quizDaysPerWeek()));
+    return Math.ceil(count / ((period / 7) * div));
   }
-  // Weekly cap: the whole weekly bucket spread over a week of quiz days =>
-  // ceil(size / quizDaysPerWeek).
-  function weeklyDailyLimit(ball) {
+  // Weekly cap: the whole weekly bucket spread over the session divider =>
+  // ceil(size / div). `div` defaults to divOf(ball).
+  function weeklyDailyLimit(ball, div) {
+    div = div || divOf(ball);
     var count = 0;
     ball.learned.forEach(function (i) { if (dueAt.has(i) && !WORDS[i]._excluded) count++; });
-    return Math.ceil(count / quizDaysPerWeek());
+    return Math.ceil(count / div);
   }
   // Mastered words due right now (this phase's plateau).
   function masteredDueNow(ball) {
@@ -465,12 +477,26 @@
   // the remaining daily quota (the smoothed amount).
   function masteredToday(ball) { return Math.min(masteredDueNow(ball), masteredRemaining(ball)); }
   function weeklyToday(ball) { return Math.min(weeklyDueNow(ball), weeklyRemaining(ball)); }
+  // Would dropping to the Continue divider (1) still surface at least one due review
+  // card today? (cap at divider 1, minus what's already been quizzed today, clamped
+  // by what's actually due.) Drives the "Continue quizzing" pop-up availability.
+  function reviewsAtContinue(ball) {
+    rolloverDaily();
+    var mCap = Math.max(0, masteredDailyLimit(ball, SESSION_DIVIDER_CONTINUE) - dailyQuiz[ball.reading ? "rm" : "wm"]);
+    var m = Math.min(masteredDueNow(ball), mCap);
+    var w = 0;
+    if (!ball.reading) {
+      var wCap = Math.max(0, weeklyDailyLimit(ball, SESSION_DIVIDER_CONTINUE) - dailyQuiz.ww);
+      w = Math.min(weeklyDueNow(ball), wCap);
+    }
+    return (m + w) > 0;
+  }
   function pad(n) { return n < 10 ? "0" + n : "" + n; }
 
   // ----------------------------------------------------------- persistence
   var KEY = "jukugo.v1";
   var LEGACY_KEY = "ballGame.v1";   // pre-rename key; read once if new key is absent
-  var settings = { showFinnish: true, romaji: false, poolTargetRead: POOL_TARGET_DEFAULT, poolTargetWrite: POOL_TARGET_DEFAULT, quizDaysPerWeek: QUIZ_DAYS_DEFAULT };
+  var settings = { showFinnish: true, romaji: false, poolTargetRead: POOL_TARGET_DEFAULT, poolTargetWrite: POOL_TARGET_DEFAULT };
   // Single progress structure: end-of-day snapshot of each stage's count.
   var progress = { dailyStages: {} };   // { 'YYYY-MM-DD': {rl,rd,rm,wl,wd,wm} }
   var unlockedLevel = 1;                 // reading curriculum level (writing has none)
@@ -483,9 +509,9 @@
     if (settings.poolTargetWrite == null)
       settings.poolTargetWrite = settings.poolTarget || POOL_TARGET_DEFAULT;
     if (settings.romaji == null) settings.romaji = false;
-    if (settings.quizDaysPerWeek == null) settings.quizDaysPerWeek = QUIZ_DAYS_DEFAULT;
     delete settings.poolTarget;
     delete settings.acquireGapHours;   // spacing gap is now fixed at 30 min
+    delete settings.quizDaysPerWeek;   // replaced by the session-automated divider
   }
   function rebuildAll() {
     balls.recognition.unlocked = unlockedLevel;
@@ -499,7 +525,14 @@
     if (!raw) return false;
     activeMode = raw.activeMode || "recognition";
     if (raw.settings) settings = raw.settings;
-    if (raw.dailyQuiz && raw.dailyQuiz.date) dailyQuiz = raw.dailyQuiz;
+    if (raw.dailyQuiz && raw.dailyQuiz.date) {
+      dailyQuiz = raw.dailyQuiz;
+      // Backfill session-divider fields for saves made before they existed.
+      if (dailyQuiz.dr == null) dailyQuiz.dr = SESSION_DIVIDER_START;
+      if (dailyQuiz.dw == null) dailyQuiz.dw = SESSION_DIVIDER_START;
+      if (dailyQuiz.br == null) dailyQuiz.br = 0;
+      if (dailyQuiz.bw == null) dailyQuiz.bw = 0;
+    }
     migrateSettings();
     states.clear(); lastQuiz.clear(); dueAt.clear();
     if (raw.schemaVersion >= 3 && raw.states) {
@@ -622,6 +655,12 @@
   }
 
   function nextCard() {
+    var b = ball();
+    rolloverDaily();
+    // Session gating: once paused ("I am done for now") or the current Continue
+    // batch (divider 1) is spent, stop handing out cards so the pop-up can show.
+    if (sessionPaused[activeMode]) return null;
+    if (divOf(b) === SESSION_DIVIDER_CONTINUE && dailyQuiz[b.reading ? "br" : "bw"] <= 0) return null;
     if (!queue.length) buildRound();
     if (!queue.length) return null;    // nothing to do (shouldn't happen)
     return queue.shift();
@@ -636,6 +675,12 @@
     rolloverDaily();
     if (fromMastered) dailyQuiz[b.reading ? "rm" : "wm"]++;
     else if (fromWeekly) dailyQuiz.ww++;
+    // While in a "Continue" batch (divider 1), count down this batch's allowance;
+    // when it hits 0 the pop-up returns.
+    if (divOf(b) === SESSION_DIVIDER_CONTINUE) {
+      var bk = b.reading ? "br" : "bw";
+      if (dailyQuiz[bk] > 0) dailyQuiz[bk]--;
+    }
     if (g === "know") b.enterBall(idx, "mastered");
     else if (g === "good" || g === "week") b.enterBall(idx, "learned");
     else b.toLearning(idx);            // hard
@@ -655,6 +700,17 @@
 
   // ------------------------------------------------------------------- UI
   var current = null, step = 0;   // reveal step: recognition 0..1, production 0..2
+  // "I am done for now" pauses the session per mode; cleared on re-entering the mode.
+  var sessionPaused = { recognition: false, production: false };
+  // "Continue quizzing": drop to divider 1 and grant a fresh batch of CONTINUE_BATCH.
+  function startContinue() {
+    var b = ball();
+    rolloverDaily();
+    dailyQuiz[b.reading ? "dr" : "dw"] = SESSION_DIVIDER_CONTINUE;
+    dailyQuiz[b.reading ? "br" : "bw"] = CONTINUE_BATCH;
+    sessionPaused[activeMode] = false;
+    save();
+  }
 
   function $(id) { return document.getElementById(id); }
   function h(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
@@ -838,12 +894,49 @@
   }
   function readingText(w) { return settings.romaji ? kanaToRomaji(w.r) : w.r; }
 
+  // The "I am done for now" / "Continue quizzing" pop-up shown when the current
+  // session batch is spent but more due reviews remain.
+  function renderContinuePrompt(view) {
+    view.innerHTML = "";
+    var box = h("div", "empty");
+    box.appendChild(h("div", "prompt-title", "Batch done \u2014 keep going?"));
+    box.appendChild(h("div", "prompt-sub", "There are more words due for review."));
+    var actions = h("div", "actions " + (activeMode === "recognition" ? "read" : "write"));
+    var done = h("button", "show", "I am done for now");
+    done.onclick = function () { sessionPaused[activeMode] = true; current = null; step = 0; render(); };
+    var cont = h("button", "know g-know", "Continue quizzing");
+    cont.onclick = function () { startContinue(); current = null; step = 0; render(); };
+    actions.appendChild(done);
+    actions.appendChild(cont);
+    box.appendChild(actions);
+    view.appendChild(box);
+  }
+
   function renderCard(view) {
     view.innerHTML = "";
     if (!current) current = nextCard();
     if (!current) {
+      var b = ball();
+      // The round is empty. If the user hasn't paused and dropping to divider 1
+      // would still surface due reviews, offer the "Continue quizzing" pop-up.
+      if (!sessionPaused[activeMode] && reviewsAtContinue(b)) {
+        renderContinuePrompt(view);
+        return;
+      }
+      // Nothing more the divider can surface. If we were mid-Continue (divider 1),
+      // drop back to divider 7 so new-word intake resumes at the light rate, and
+      // retry once in case a new word is now available.
+      if (!sessionPaused[activeMode] && divOf(b) === SESSION_DIVIDER_CONTINUE) {
+        dailyQuiz[b.reading ? "dr" : "dw"] = SESSION_DIVIDER_START;
+        dailyQuiz[b.reading ? "br" : "bw"] = 0;
+        save();
+        current = nextCard();
+        if (current) { renderCard(view); return; }
+      }
       var msg;
-      if (activeMode === "production") {
+      if (sessionPaused[activeMode]) {
+        msg = "Paused \u2014 switch away and back to this mode to keep going.";
+      } else if (activeMode === "production") {
         var wp = balls.production;
         var hasWriting = wp.learning.size + wp.learned.size + wp.mastered.size > 0;
         msg = hasWriting
@@ -1409,12 +1502,6 @@
       "plus any due \u201cask next week\u201d and mastered reviews. Set separately for reading and writing. " +
       "A learning word is shown again after 30 minutes; new words are introduced only when you're below " +
       "the max. Lowering the max never drops words already started \u2014 it just pauses new intake."));
-    view.appendChild(quizDaysRow());
-    view.appendChild(h("div", "sethint",
-      "How many days per week you plan to quiz (" + QUIZ_DAYS_MIN + "\u2013" + QUIZ_DAYS_MAX +
-      "). The daily caps for the \u201cask next week\u201d and mastered buckets spread their load over " +
-      "this many quiz days (weekly bucket \u00f7 this number, mastered bucket \u00f7 four times this " +
-      "number), so a review session fits the days you actually study."));
 
     // --- settings: OpenAI key/model for the "Get example sentence" button
     view.appendChild(h("h3", null, "Example sentences (OpenAI)"));
@@ -1552,26 +1639,6 @@
     save();
     render();
   }
-  function quizDaysRow() {
-    var row = h("div", "setrow");
-    row.appendChild(h("span", "setlbl", "Quizz days per week"));
-    var ctl = h("div", "stepper");
-    var minus = h("button", "stepbtn", "\u2212");
-    var val = h("span", "setval", "" + quizDaysPerWeek());
-    var plus = h("button", "stepbtn", "+");
-    minus.onclick = function () { setQuizDays(quizDaysPerWeek() - 1); };
-    plus.onclick = function () { setQuizDays(quizDaysPerWeek() + 1); };
-    ctl.appendChild(minus); ctl.appendChild(val); ctl.appendChild(plus);
-    row.appendChild(ctl);
-    return row;
-  }
-  function setQuizDays(n) {
-    n = Math.max(QUIZ_DAYS_MIN, Math.min(QUIZ_DAYS_MAX, n | 0));
-    if (n === quizDaysPerWeek()) return;
-    settings.quizDaysPerWeek = n;
-    save();
-    render();
-  }
   function legend() {
     var wrap = h("div", "legend");
     STAGE_SERIES.forEach(function (s) {
@@ -1626,6 +1693,7 @@
   function setMode(m) {                   // enter Read or Write
     currentTab = "play";
     if (activeMode !== m) { activeMode = m; current = null; step = 0; queue = []; ball().initIfEmpty(); }
+    sessionPaused[m] = false;   // re-entering a mode resumes it
     save(); render();
   }
   function showProgress() { currentTab = "progress"; render(); }
@@ -1736,7 +1804,10 @@
       kanaToRomaji: kanaToRomaji, states: states, lastQuiz: lastQuiz,
       stageCounts: stageCounts, dueCounts: dueCounts, settings: settings,
       dueAt: dueAt, getDailyQuiz: function () { return dailyQuiz; },
-      masteredDailyLimit: masteredDailyLimit, weeklyDailyLimit: weeklyDailyLimit
+      masteredDailyLimit: masteredDailyLimit, weeklyDailyLimit: weeklyDailyLimit,
+      reviewsAtContinue: reviewsAtContinue, startContinue: startContinue,
+      isPaused: function () { return sessionPaused[activeMode]; },
+      setPaused: function (v) { sessionPaused[activeMode] = v; }
     };
   }
 })();
