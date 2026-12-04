@@ -95,19 +95,24 @@ are rate-limited per local day; the overflow rolls to following days:
 
 ### Session-automated divider (replaces the old "quizz days per week" setting)
 The smoothing divider `div` is no longer a user setting; it is driven per mode,
-per local day (stored in `dailyQuiz.dr`/`dw`, with batch counters `br`/`bw`):
-- **Start of day → `div = 7`** (`SESSION_DIVIDER_START`): the lightest daily load.
-  New words interleave as usual, throttled by `div` through `acquiredCount`.
-- When the round empties but **`div = 1` would still surface due reviews**
-  (`reviewsAtContinue`), a pop-up offers **"I am done for now"** (pauses the mode
-  until re-entered) or **"Continue quizzing"**.
-- **Continue → `div = 1`** (`SESSION_DIVIDER_CONTINUE`) plus a fresh batch of
-  `CONTINUE_BATCH` = **20** cards. Each graded card decrements the batch; when it
-  hits 0 the pop-up returns. `div = 1` is literal, so write-mastered keeps its ÷4
-  factor (one session can surface at most `ceil(count/4)` of it).
-- When `div = 1` has nothing left to surface, `div` drops back to **7** so new-word
-  intake resumes at the light rate.
-- The divider and batch reset at the first interaction of each new local day.
+per local day (stored in `dailyQuiz.dr`/`dw` = divider, `pr`/`pw` = phase 0/1). A
+smaller `div` gives bigger per-day review caps but less new-word room (the review
+quota is reserved against the pool cap in `acquiredCount`); a bigger `div` does the
+opposite. The curve:
+- **Start of day → `div = 3`** (`SESSION_DIVIDER_START`): a moderate load with modest
+  new-word intake. New words interleave as usual, throttled by `div`.
+- When the round empties and a Continue could still surface more today
+  (`continuePossible`), a pop-up offers **"I am done for now"** (pauses the mode until
+  re-entered) or **"Continue quizzing"**.
+- **First Continue → `div = 1`** (`SESSION_DIVIDER_CLEAR`) to drain the due backlog;
+  new-word intake is choked while draining. `div = 1` is literal, so write-mastered
+  keeps its ÷4 factor (`reviewsAtContinue` reflects this).
+- **Later Continues climb `div` toward `SESSION_DIVIDER_MAX` = 7** (`climbTarget`): the
+  smallest step whose new-word room (`newRoom = poolTarget − acquiredCount(div)`)
+  increases by `≥ NEW_WORDS_PER_STEP` (5) over the current divider; if no step frees 5
+  (large backlog), it jumps straight to 7 (best effort) and serves whatever fits.
+- When nothing more can be surfaced, it's "all caught up" and Continue is no longer
+  offered. The divider and phase reset at the first interaction of each new local day.
 - `dailyQuiz` (persisted, reset at the first interaction of a new local day)
   tracks how many words from each smoothed bucket were quizzed today; the round
   machinery stops offering that bucket once the cap is reached. The HUD due number
