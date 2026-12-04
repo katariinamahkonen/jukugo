@@ -104,9 +104,10 @@ opposite. The curve:
 - When the round empties and a Continue could still surface more today
   (`continuePossible`), a pop-up offers **"I am done for now"** (pauses the mode until
   re-entered) or **"Continue quizzing"**.
-- **First Continue → `div = 1`** (`SESSION_DIVIDER_CLEAR`) to drain the due backlog;
-  new-word intake is choked while draining. `div = 1` is literal, so write-mastered
-  keeps its ÷4 factor (`reviewsAtContinue` reflects this).
+- **Descending Continues step the divider down one at a time (3 → 2 → 1)** to drain
+  the due backlog gradually; new-word intake is choked while draining. `div = 1` is
+  literal, so write-mastered keeps its ÷4 factor (`reviewsAtContinue` reflects this).
+  If no due remains to drain, it switches straight to climbing.
 - **Later Continues climb `div` toward `SESSION_DIVIDER_MAX` = 7** (`climbTarget`): the
   smallest step whose new-word room (`newRoom = poolTarget − acquiredCount(div)`)
   increases by `≥ NEW_WORDS_PER_STEP` (5) over the current divider; if no step frees 5

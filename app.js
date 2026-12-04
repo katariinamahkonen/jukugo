@@ -8,7 +8,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "2026-12-04.2";   // bump on each change; shown in UI + console
+  var VERSION = "2026-12-04.3";   // bump on each change; shown in UI + console
   var D = window.__JUKUGO_DATA__;
   if (!D) { document.body.innerHTML = "<p style='padding:2rem'>data.js failed to load.</p>"; return; }
 
@@ -730,18 +730,21 @@
   var current = null, step = 0;   // reveal step: recognition 0..1, production 0..2
   // "I am done for now" pauses the session per mode; cleared on re-entering the mode.
   var sessionPaused = { recognition: false, production: false };
-  // "Continue quizzing": first press drains the due backlog (divider -> 1); later
-  // presses climb the divider toward 7 to admit new words in chunks of >= 5.
+  // "Continue quizzing": during the descending phase (0) each press lowers the
+  // divider by one (3 -> 2 -> 1) to drain the due backlog gradually; once it reaches
+  // 1 (or there is no due left to drain) it switches to the climbing phase (1),
+  // where each press raises the divider toward 7 to admit new words in chunks of >=5.
   function startContinue() {
     var b = ball();
     rolloverDaily();
     var dk = b.reading ? "dr" : "dw", pk = b.reading ? "pr" : "pw";
-    if (phaseOf(b) === 0) {
-      dailyQuiz[pk] = 1;
-      // Drain remaining due at divider 1 first; if nothing is due, climb straight away.
-      dailyQuiz[dk] = reviewsAtContinue(b) ? SESSION_DIVIDER_CLEAR : climbTarget(b);
+    if (phaseOf(b) === 0 && reviewsAtContinue(b) && divOf(b) > SESSION_DIVIDER_CLEAR) {
+      var nd = divOf(b) - 1;                       // gradual step down
+      dailyQuiz[dk] = nd;
+      if (nd <= SESSION_DIVIDER_CLEAR) dailyQuiz[pk] = 1;   // bottom reached -> climb next
     } else {
-      dailyQuiz[dk] = climbTarget(b);
+      dailyQuiz[pk] = 1;                           // climbing phase
+      dailyQuiz[dk] = climbTarget(b);              // raise toward 7 for new words
     }
     sessionPaused[activeMode] = false;
     save();
