@@ -8,7 +8,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "2026-12-08.2";   // bump on each change; shown in UI + console
+  var VERSION = "2026-12-08.3";   // bump on each change; shown in UI + console
   var D = window.__JUKUGO_DATA__;
   if (!D) { document.body.innerHTML = "<p style='padding:2rem'>data.js failed to load.</p>"; return; }
 
@@ -855,7 +855,6 @@
     $("modeRead").classList.toggle("on", !prog && activeMode === "recognition");
     $("modeWrite").classList.toggle("on", !prog && activeMode === "production");
     $("modeProgress").classList.toggle("on", prog);
-    $("lvl").textContent = "L" + balls.recognition.unlocked;
   }
 
   // Progress curve = end-of-day snapshot of every stage count. Overwriting the
@@ -1501,16 +1500,20 @@
   // ---- progress view (single, shared; the per-stage counts live in the HUD)
   function renderProgress(view) {
     view.innerHTML = "";
-    var kstats = h("div", "statgrid");
-    // Kanji taken into use = distinct kanji on the reading side (the write side is
-    // always a subset, so a single number is clearer).
-    kstats.appendChild(stat(distinctKanji(balls.recognition), "kanji", "st-rm"));
-    view.appendChild(kstats);
-    view.appendChild(h("h3", null, "Daily cumulative words at each stage"));
+    // Chart caption is a plain label (not a header) so it scrolls together with
+    // everything else rather than reading as a separate top section.
+    var chartCap = h("div", "setlbl", "Daily cumulative words at each stage");
+    chartCap.style.margin = "4px 2px 8px";
+    view.appendChild(chartCap);
     view.appendChild(chart(progress.dailyStages));
-    view.appendChild(legend());
+    view.appendChild(legend());                        // colour code, right after the numbers
+    // Kanji taken into use = distinct kanji on the reading side (the write side is
+    // always a subset). Shown small, as one row, in the shared label font.
+    var kline = h("div", "setlbl", "Kanjis in use: " + distinctKanji(balls.recognition));
+    kline.style.margin = "12px 2px 4px";
+    view.appendChild(kline);
 
-    // --- settings: reading display + separate learning-pool caps
+    // --- settings
     view.appendChild(h("h3", null, "Settings"));
     view.appendChild(readingRow());
     view.appendChild(h("div", "sethint",
@@ -1520,12 +1523,7 @@
       "Show Finnish translations alongside English on the cards and example sentences."));
     view.appendChild(speedRow());
     view.appendChild(h("div", "sethint",
-      "Learning speed from " + SPEED_MIN + " (slow) to " + SPEED_MAX + " (fast). It sets how many " +
-      "words can be on your plate at once \u2014 speed \u00d7 10 (so " + (SPEED_MIN * 10) + "\u2013" + (SPEED_MAX * 10) +
-      "), the same for reading and writing \u2014 counting every bucket that's due right now (\u201clearning\u201d " +
-      "and \u201cask tomorrow\u201d plus any due \u201cask next week\u201d and mastered reviews). A learning word is " +
-      "shown again after 30 minutes; new words are introduced only when you're below the cap. Lowering the " +
-      "speed never drops words already started \u2014 it just pauses new intake."));
+      "Value between 1\u201310, 1 is slowest, 10 is fastest."));
 
     // --- settings: OpenAI key/model for the "Get example sentence" button
     view.appendChild(h("h3", null, "Example sentences (OpenAI)"));
