@@ -8,7 +8,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "2026-12-08.1";   // bump on each change; shown in UI + console
+  var VERSION = "2026-12-08.2";   // bump on each change; shown in UI + console
   var D = window.__JUKUGO_DATA__;
   if (!D) { document.body.innerHTML = "<p style='padding:2rem'>data.js failed to load.</p>"; return; }
 
@@ -963,18 +963,11 @@
         renderContinuePrompt(view);
         return;
       }
-      var msg;
-      if (sessionPaused[activeMode]) {
-        msg = "Paused \u2014 switch away and back to this mode to keep going.";
-      } else if (activeMode === "production") {
-        var wp = balls.production;
-        var hasWriting = wp.learning.size + wp.learned.size + wp.mastered.size > 0;
-        msg = hasWriting
-          ? "All caught up \u2014 please master some more words in reading."
-          : "No words to write yet \u2014 master some words in read mode first.";
-      } else {
-        msg = "Nothing to quiz yet.";
-      }
+      // Same generic message for both modes; the specific reason (nothing due,
+      // pool full, nothing mastered in reading yet, etc.) can vary.
+      var msg = sessionPaused[activeMode]
+        ? "Paused \u2014 switch away and back to this mode to keep going."
+        : "Nothing to quiz right now.";
       view.appendChild(h("div", "empty", msg));
       return;
     }
