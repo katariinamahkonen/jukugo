@@ -8,7 +8,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "2026-12-08.3";   // bump on each change; shown in UI + console
+  var VERSION = "2026-12-08.4";   // bump on each change; shown in UI + console
   var D = window.__JUKUGO_DATA__;
   if (!D) { document.body.innerHTML = "<p style='padding:2rem'>data.js failed to load.</p>"; return; }
 
@@ -766,6 +766,11 @@
       view.scrollTop = sy;
       return;
     }
+    // Read/Write: the stat numbers live in their fixed slot above #view. (On the
+    // progress tab renderProgress moves #hud into the scroll area so the numbers
+    // scroll away with the rest.) Restore it here before rebuilding the card.
+    var hud = $("hud");
+    if (hud.parentNode !== document.body) document.body.insertBefore(hud, view);
     renderCard(view);
   }
 
@@ -1446,9 +1451,22 @@
     return box;
   }
 
-  // distinct kanji a ball has "at least learned" (its count map only holds words
-  // that reached learned/mastered in that phase).
-  function distinctKanji(b) { var n = 0; b.count.forEach(function (c) { if (c > 0) n++; }); return n; }
+  // Distinct kanji currently in play on the reading side: every started word
+  // that has been quizzed at least once. Unquizzed capacity words sitting in the
+  // learning pool (lastQuiz === 0) are excluded, matching the new/learning counts.
+  // Once a word advances into writing its reading is already mastered, so it still
+  // counts. (The ball's `count` map only holds learned+ words, so it under-counts
+  // kanji that are still in the learning stage — hence this state-based scan.)
+  function kanjiInUse() {
+    var seen = {}, n = 0;
+    states.forEach(function (st, idx) {
+      if (WORDS[idx]._excluded) return;
+      if (st === R_LEARNING && (lastQuiz.get(idx) || 0) === 0) return;
+      var k = WORDS[idx]._k;
+      for (var i = 0; i < k.length; i++) { if (!seen[k[i]]) { seen[k[i]] = 1; n++; } }
+    });
+    return n;
+  }
   function stat(v, label, cls) {
     var e = h("div", "stat" + (cls ? " " + cls : ""));
     e.appendChild(h("div", "num", "" + v));
@@ -1499,18 +1517,31 @@
 
   // ---- progress view (single, shared; the per-stage counts live in the HUD)
   function renderProgress(view) {
+    var hud = $("hud");                 // grab before clearing (innerHTML would detach it)
     view.innerHTML = "";
-    // Chart caption is a plain label (not a header) so it scrolls together with
-    // everything else rather than reading as a separate top section.
-    var chartCap = h("div", "setlbl", "Daily cumulative words at each stage");
+    // Caption sits above the stat numbers; on this tab the numbers (#hud) live
+    // inside the scroll area, so the label and numbers both scroll out of view.
+    var chartCap = h("div", "setlbl", "Number of words at each stage now");
     chartCap.style.margin = "4px 2px 8px";
     view.appendChild(chartCap);
+    view.appendChild(hud);                             // the numbers, under the caption
     view.appendChild(chart(progress.dailyStages));
-    view.appendChild(legend());                        // colour code, right after the numbers
+    // No colour-code legend: each stage's name is already shown under its number.
     // Kanji taken into use = distinct kanji on the reading side (the write side is
-    // always a subset). Shown small, as one row, in the shared label font.
-    var kline = h("div", "setlbl", "Kanjis in use: " + distinctKanji(balls.recognition));
+    // always a subset). Label in the shared font; the count big and gold like the
+    // stat numbers (gold = the switch/accent colour).
+    var kline = h("div");
     kline.style.margin = "12px 2px 4px";
+    kline.style.display = "flex";
+    kline.style.alignItems = "baseline";
+    kline.style.gap = "8px";
+    kline.appendChild(h("span", "setlbl", "Kanjis in use now:"));
+    var knum = h("span", null, String(kanjiInUse()));
+    knum.style.fontSize = "24px";
+    knum.style.fontWeight = "800";
+    knum.style.lineHeight = "1";
+    knum.style.color = "var(--warm)";
+    kline.appendChild(knum);
     view.appendChild(kline);
 
     // --- settings
@@ -1660,17 +1691,6 @@
     save();
     render();
   }
-  function legend() {
-    var wrap = h("div", "legend");
-    STAGE_SERIES.forEach(function (s) {
-      var item = h("span", "legitem");
-      var dot = h("span", "legdot"); dot.style.background = s.color;
-      item.appendChild(dot); item.appendChild(h("span", null, s.label));
-      wrap.appendChild(item);
-    });
-    return wrap;
-  }
-
   // Multi-line chart: one coloured line per stage over the days played. Each
   // day's value is the end-of-day snapshot recorded in progress.dailyStages.
   function chart(dailyStages) {

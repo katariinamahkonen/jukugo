@@ -162,9 +162,15 @@ separate levels; it follows reading mastery.
 - **HUD** shows five per-stage counts (right-to-left): read learning / read
   learned / read mastered / write learned / write mastered. "read mastered"
   visually folds in `w_learning` (mastered for reading, pending writing).
-- **Progress view** shows distinct-kanji stats ("read kanji" / "write kanji"),
-  a multi-line daily-cumulative chart (one colored line per stage), a legend,
-  and Settings.
+- **Progress/Settings view** (the Settings tab) scrolls as one column: a
+  "Number of words at each stage now" label, then the per-stage numbers (the HUD
+  is moved into the scroll area here so it scrolls away with the rest), a
+  multi-line daily-cumulative chart (one colored line per stage; no separate
+  legend — each stage's name shows under its number), a "Kanjis in use now:" row
+  (count big + gold), then Settings. The "kanji in use" count is `kanjiInUse()`:
+  distinct kanji across every started word that has been quizzed at least once
+  (unquizzed capacity words in the learning pool are excluded, matching the
+  new/learning counts).
 - `recordDailyStages()` writes an end-of-day snapshot of every stage count to
   `progress.dailyStages[YYYY-MM-DD]` on each grade (last write of the day wins).
 

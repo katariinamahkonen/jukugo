@@ -56,6 +56,10 @@ body {
 
 /* hud */
 #hud { display: flex; flex-direction: column; gap: 8px; padding: 6px 14px 10px; flex-shrink: 0; }
+/* On the Settings/progress tab the stat numbers are moved into #view (the scroll
+   area) so they scroll away; drop the horizontal padding there since #view already
+   has its own, and keep the boxes from shrinking as the page scrolls. */
+#view #hud { padding: 0 0 12px; flex-shrink: 0; }
 .stats { display: flex; flex-direction: row-reverse; gap: 5px; }
 /* Read view shows the reading buckets (new/learning/mastered); write view shows
    the writing buckets (write-learning/next-day/next-week/mastered). Progress: all. */
