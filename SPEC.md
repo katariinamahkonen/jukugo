@@ -43,8 +43,9 @@ The **learning pool** for a phase = the words currently in `*_learning` **that
 have actually been quizzed at least once**. There is no pre-filled buffer of
 unquizzed words: a word enters the pool only at the moment it is first presented.
 
-- `poolTargetRead` / `poolTargetWrite` (Settings) cap the active load per phase
-  (min 4, max 200, default 8). The cap counts (`Ball.acquiredCount`): the whole
+- `learningSpeed` (Settings, 1 slow .. 10 fast, default **3**) sets a single active-load
+  cap used for **both** phases: `poolTarget = learningSpeed * 10` (10..100). The cap
+  counts (`Ball.acquiredCount`): the whole
   **learning** bucket, the whole **"ask tomorrow"** bucket, plus the **smoothed
   daily quota** of the **weekly** and **mastered** buckets (`weeklyDailyLimit` /
   `masteredDailyLimit`). Using the per-day quota — not just what is due this instant —
@@ -169,7 +170,8 @@ separate levels; it follows reading mastery.
 
 ## 9. Settings
 
-- **Max words learning (read / write)** — the per-phase pool caps (§4).
+- **Learning speed** — 1 (slow) to 10 (fast); sets the single pool cap `speed × 10`
+  shared by reading and writing (§4).
 - **Repeat a learning word after (hours)** — the minimum spacing before a
   learning word is shown again / the "due" threshold (§5), 1–48 h, default 3.
 - **Show Finnish (FI)** — toggle Finnish glosses.
@@ -192,14 +194,15 @@ Everything is stored in `localStorage` under `jukugo.v1` (schema v3; the pre-ren
   "dailyQuiz": { "date": "2026-08-03", "rm": 2, "wm": 4, "ww": 6 },
   "unlockedLevel": 3,
   "progress": { "dailyStages": { "2026-08-03": { "rl":8,"rd":20,"rm":40,"wd":12,"wm":5 } } },
-  "settings": { "showFinnish": true, "poolTargetRead": 8, "poolTargetWrite": 8 }
+  "settings": { "showFinnish": true, "learningSpeed": 3 }
 }
 ```
 
 - `lastQuizzedAt` is the acquisition/review ordering key. For a word introduced
   into a pool it is (re)set to the presentation time; `0`/absent means
   "not yet quizzed"; the reading seed (一) uses `-1` to sort first.
-- Old saves migrate: a single `poolTarget` → `poolTargetRead`/`poolTargetWrite`;
+- Old saves migrate: the per-phase `poolTarget`/`poolTargetRead`/`poolTargetWrite`
+  caps are dropped in favour of `learningSpeed` (reset to default 3);
   the obsolete `acquireGapHours` and `quizDaysPerWeek` settings are dropped (spacing
   gap is fixed at 30 min; the smoothing divider is now session-automated). Saved
   `dailyQuiz` blobs without `dr`/`dw`/`br`/`bw` are backfilled on load.

@@ -8,7 +8,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "2026-12-04.3";   // bump on each change; shown in UI + console
+  var VERSION = "2026-12-08.1";   // bump on each change; shown in UI + console
   var D = window.__JUKUGO_DATA__;
   if (!D) { document.body.innerHTML = "<p style='padding:2rem'>data.js failed to load.</p>"; return; }
 
@@ -18,18 +18,20 @@
   var N = WORDS.length;
   var NON_JOYO = 100000;
   var INF = Infinity;
-  // Learning-pool cap per phase (settings.poolTargetRead / *Write): how many
-  // words can be on your plate at once. The gate counts every bucket that is due
-  // right now — the learning bucket, the "ask tomorrow" bucket, plus any "ask
-  // next week" and mastered words currently due (see Ball.acquiredCount). New
-  // words are introduced only while that combined count is below this cap.
-  var POOL_TARGET_DEFAULT = 8;
-  var POOL_MIN = 4, POOL_MAX = 200;
-  function poolTarget(reading) {
-    var n = (reading ? settings.poolTargetRead : settings.poolTargetWrite) | 0;
-    if (!n) n = POOL_TARGET_DEFAULT;
-    return Math.max(POOL_MIN, Math.min(POOL_MAX, n));
+  // Learning speed (settings.learningSpeed, 1 slow .. 10 fast, default 3) sets the
+  // learning-pool cap: how many words can be on your plate at once = speed * 10
+  // (10,20,...,100). The same cap applies to both reading and writing. The gate
+  // counts every bucket that is due right now — the learning bucket, the "ask
+  // tomorrow" bucket, plus any "ask next week" and mastered words currently due
+  // (see Ball.acquiredCount). New words are introduced only while that combined
+  // count is below this cap.
+  var SPEED_DEFAULT = 3, SPEED_MIN = 1, SPEED_MAX = 10;
+  function learningSpeed() {
+    var n = settings.learningSpeed | 0;
+    if (!n) n = SPEED_DEFAULT;
+    return Math.max(SPEED_MIN, Math.min(SPEED_MAX, n));
   }
+  function poolTarget(reading) { return learningSpeed() * 10; }   // same cap for both phases
   // Session-automated smoothing divider (replaces the old "quizz days per week"
   // setting). The daily smoothing caps spread each bucket over this divider: the
   // weekly bucket over `div` days, the monthly (mastered) bucket over (period/7)*div
@@ -531,7 +533,7 @@
   // ----------------------------------------------------------- persistence
   var KEY = "jukugo.v1";
   var LEGACY_KEY = "ballGame.v1";   // pre-rename key; read once if new key is absent
-  var settings = { showFinnish: true, romaji: false, poolTargetRead: POOL_TARGET_DEFAULT, poolTargetWrite: POOL_TARGET_DEFAULT };
+  var settings = { showFinnish: true, romaji: false, learningSpeed: SPEED_DEFAULT };
   // Single progress structure: end-of-day snapshot of each stage's count.
   var progress = { dailyStages: {} };   // { 'YYYY-MM-DD': {rl,rd,rm,wl,wd,wm} }
   var unlockedLevel = 1;                 // reading curriculum level (writing has none)
@@ -539,12 +541,11 @@
   var activeMode = "recognition";
 
   function migrateSettings() {
-    if (settings.poolTargetRead == null)
-      settings.poolTargetRead = settings.poolTarget || POOL_TARGET_DEFAULT;
-    if (settings.poolTargetWrite == null)
-      settings.poolTargetWrite = settings.poolTarget || POOL_TARGET_DEFAULT;
     if (settings.romaji == null) settings.romaji = false;
+    if (settings.learningSpeed == null) settings.learningSpeed = SPEED_DEFAULT;
     delete settings.poolTarget;
+    delete settings.poolTargetRead;    // replaced by the single learningSpeed setting
+    delete settings.poolTargetWrite;
     delete settings.acquireGapHours;   // spacing gap is now fixed at 30 min
     delete settings.quizDaysPerWeek;   // replaced by the session-automated divider
   }
@@ -1508,8 +1509,9 @@
   function renderProgress(view) {
     view.innerHTML = "";
     var kstats = h("div", "statgrid");
-    kstats.appendChild(stat(distinctKanji(balls.recognition), "read kanji", "st-rm"));
-    kstats.appendChild(stat(distinctKanji(balls.production), "write kanji", "st-wm"));
+    // Kanji taken into use = distinct kanji on the reading side (the write side is
+    // always a subset, so a single number is clearer).
+    kstats.appendChild(stat(distinctKanji(balls.recognition), "kanji", "st-rm"));
     view.appendChild(kstats);
     view.appendChild(h("h3", null, "Daily cumulative words at each stage"));
     view.appendChild(chart(progress.dailyStages));
@@ -1523,14 +1525,14 @@
     view.appendChild(finnishRow());
     view.appendChild(h("div", "sethint",
       "Show Finnish translations alongside English on the cards and example sentences."));
-    view.appendChild(poolRow("Max words learning (read)", true));
-    view.appendChild(poolRow("Max words learning (write)", false));
+    view.appendChild(speedRow());
     view.appendChild(h("div", "sethint",
-      "How many words can be on your plate at once (max " + POOL_MAX + ", min " + POOL_MIN +
-      "), counting every bucket that's due right now \u2014 \u201clearning\u201d and \u201cask tomorrow\u201d " +
-      "plus any due \u201cask next week\u201d and mastered reviews. Set separately for reading and writing. " +
-      "A learning word is shown again after 30 minutes; new words are introduced only when you're below " +
-      "the max. Lowering the max never drops words already started \u2014 it just pauses new intake."));
+      "Learning speed from " + SPEED_MIN + " (slow) to " + SPEED_MAX + " (fast). It sets how many " +
+      "words can be on your plate at once \u2014 speed \u00d7 10 (so " + (SPEED_MIN * 10) + "\u2013" + (SPEED_MAX * 10) +
+      "), the same for reading and writing \u2014 counting every bucket that's due right now (\u201clearning\u201d " +
+      "and \u201cask tomorrow\u201d plus any due \u201cask next week\u201d and mastered reviews). A learning word is " +
+      "shown again after 30 minutes; new words are introduced only when you're below the cap. Lowering the " +
+      "speed never drops words already started \u2014 it just pauses new intake."));
 
     // --- settings: OpenAI key/model for the "Get example sentence" button
     view.appendChild(h("h3", null, "Example sentences (OpenAI)"));
@@ -1645,25 +1647,24 @@
     row.appendChild(seg);
     return row;
   }
-  function poolRow(label, reading) {
+  function speedRow() {
     var row = h("div", "setrow");
-    row.appendChild(h("span", "setlbl", label));
+    row.appendChild(h("span", "setlbl", "Learning speed"));
     var ctl = h("div", "stepper");
     var minus = h("button", "stepbtn", "\u2212");
-    var val = h("span", "setval", "" + poolTarget(reading));
+    var val = h("span", "setval", "" + learningSpeed());
     var plus = h("button", "stepbtn", "+");
-    minus.onclick = function () { setPoolTarget(reading, poolTarget(reading) - 1); };
-    plus.onclick = function () { setPoolTarget(reading, poolTarget(reading) + 1); };
+    minus.onclick = function () { setSpeed(learningSpeed() - 1); };
+    plus.onclick = function () { setSpeed(learningSpeed() + 1); };
     ctl.appendChild(minus); ctl.appendChild(val); ctl.appendChild(plus);
     row.appendChild(ctl);
     return row;
   }
-  function setPoolTarget(reading, n) {
-    n = Math.max(POOL_MIN, Math.min(POOL_MAX, n | 0));
-    var key = reading ? "poolTargetRead" : "poolTargetWrite";
-    if (n === settings[key]) return;
-    settings[key] = n;
-    // Lowering the cap never drops words already in progress; it only throttles
+  function setSpeed(n) {
+    n = Math.max(SPEED_MIN, Math.min(SPEED_MAX, n | 0));
+    if (n === learningSpeed()) return;
+    settings.learningSpeed = n;
+    // Lowering the speed never drops words already in progress; it only throttles
     // the intake of new words until the active count falls back below the cap.
     save();
     render();
